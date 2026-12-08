@@ -1,0 +1,564 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Sheru Bhai Run</title>
+<style>
+  :root {
+    --ink: #1b1030;
+    --teal: #0f7b78;
+    --marigold: #ffb703;
+    --magenta: #d6246e;
+    --chalk: #fff4dc;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body {
+    background: var(--ink);
+    color: var(--chalk);
+    font-family: "Trebuchet MS", "Segoe UI", system-ui, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 12px;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+    user-select: none;
+  }
+  h1 {
+    font-family: Impact, "Arial Black", "Haettenschweiler", sans-serif;
+    font-weight: 400;
+    font-size: clamp(28px, 6vw, 46px);
+    letter-spacing: 1px;
+    color: var(--marigold);
+    text-shadow: 3px 3px 0 var(--magenta);
+    line-height: 1;
+  }
+  .stage {
+    position: relative;
+    width: 100%;
+    max-width: 800px;
+    aspect-ratio: 2 / 1;
+    border: 4px solid var(--marigold);
+    border-radius: 6px;
+    box-shadow: 6px 6px 0 var(--magenta);
+    overflow: hidden;
+    background: #2a1346;
+  }
+  canvas { width: 100%; height: 100%; display: block; }
+  .overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    gap: 10px;
+    padding: 16px;
+    background: rgba(27, 16, 48, 0.82);
+  }
+  .overlay[hidden] { display: none; }
+  .overlay h2 {
+    font-family: Impact, "Arial Black", sans-serif;
+    font-weight: 400;
+    font-size: clamp(24px, 5.5vw, 42px);
+    color: var(--marigold);
+    text-shadow: 2px 2px 0 var(--magenta);
+    line-height: 1.05;
+  }
+  .overlay p { font-size: clamp(13px, 2.4vw, 17px); max-width: 46ch; line-height: 1.4; }
+  .overlay .big { font-size: clamp(16px, 3vw, 22px); font-weight: 700; }
+  button {
+    font: inherit;
+    font-weight: 800;
+    font-size: clamp(15px, 3vw, 20px);
+    background: var(--marigold);
+    color: var(--ink);
+    border: 3px solid var(--chalk);
+    border-radius: 6px;
+    padding: 10px 26px;
+    cursor: pointer;
+    box-shadow: 4px 4px 0 var(--magenta);
+    transition: transform .08s, box-shadow .08s;
+  }
+  button:hover { transform: translate(-1px, -1px); box-shadow: 5px 5px 0 var(--magenta); }
+  button:active { transform: translate(3px, 3px); box-shadow: 1px 1px 0 var(--magenta); }
+  button:focus-visible { outline: 3px solid var(--chalk); outline-offset: 3px; }
+  .bar { display: flex; gap: 12px; align-items: center; font-size: 13px; opacity: .85; }
+  .bar button { font-size: 13px; padding: 4px 12px; box-shadow: 2px 2px 0 var(--magenta); }
+</style>
+</head>
+<body>
+  <h1>Sheru Bhai Run</h1>
+
+  <div class="stage" id="stage">
+    <canvas id="game" aria-label="Sheru Bhai Run game"></canvas>
+
+    <div class="overlay" id="startScreen">
+      <h2>Mohalla ka raja, Sheru Bhai</h2>
+      <p>Scooter, auto aur gaay se bachke daud. Paratha utha, paanch jama kar, aur Bhai Mode mein sab kuchh ura de.</p>
+      <p class="big">Jump: Space, Up arrow ya screen par tap. Hawa mein ek baar aur jump kar sakte ho.</p>
+      <button id="startBtn">Daudo!</button>
+    </div>
+
+    <div class="overlay" id="overScreen" hidden>
+      <h2 id="overTitle">Sheru bhai ko thoda aaram chahiye</h2>
+      <p class="big" id="overScore"></p>
+      <button id="againBtn">Phir se daudo</button>
+    </div>
+  </div>
+
+  <div class="bar">
+    <span>Space / Up / Tap = jump</span>
+    <button id="muteBtn" aria-pressed="false">Sound: on</button>
+  </div>
+
+<script>
+(() => {
+  const W = 800, H = 400, GROUND = 336;
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = W * dpr;
+  canvas.height = H * dpr;
+  ctx.scale(dpr, dpr);
+
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const EMOJI_FONT = '"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif';
+  const HUD_FONT = 'Impact, "Arial Black", sans-serif';
+  const C = { ink:'#1b1030', teal:'#0f7b78', marigold:'#ffb703', magenta:'#d6246e', chalk:'#fff4dc', plum:'#4a1d6b', saffron:'#ff7a00' };
+
+  const startScreen = document.getElementById('startScreen');
+  const overScreen = document.getElementById('overScreen');
+  const overTitle = document.getElementById('overTitle');
+  const overScore = document.getElementById('overScore');
+  const startBtn = document.getElementById('startBtn');
+  const againBtn = document.getElementById('againBtn');
+  const muteBtn = document.getElementById('muteBtn');
+
+  // ---------- sound ----------
+  let audioCtx = null, muted = false;
+  function beep(freq, dur, type = 'square', vol = 0.05, slideTo = null) {
+    if (muted) return;
+    try {
+      audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+      const o = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      o.type = type;
+      o.frequency.setValueAtTime(freq, audioCtx.currentTime);
+      if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, audioCtx.currentTime + dur);
+      g.gain.setValueAtTime(vol, audioCtx.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + dur);
+      o.connect(g); g.connect(audioCtx.destination);
+      o.start(); o.stop(audioCtx.currentTime + dur);
+    } catch (e) {}
+  }
+  muteBtn.addEventListener('click', () => {
+    muted = !muted;
+    muteBtn.textContent = 'Sound: ' + (muted ? 'off' : 'on');
+    muteBtn.setAttribute('aria-pressed', String(muted));
+  });
+
+  // ---------- state ----------
+  const OBSTACLES = [
+    { e: '🛵', size: 58, w: 54, h: 48 },
+    { e: '🐄', size: 76, w: 70, h: 62 },
+    { e: '🛺', size: 68, w: 64, h: 56 }
+  ];
+  const LINES = [
+    'Ye mohalla mera hai!',
+    'Bhai ka jalwa!',
+    'Koi hai takkar mein?',
+    'Paratha aur chahiye!',
+    'Sheru ruka nahi karta!',
+    'Gali ka badshah!'
+  ];
+
+  let state = 'start';
+  let last = 0;
+  let best = 0;
+  let p, obstacles, items, particles, speed, dist, parathas, meter, bhai, nextSpawn, shake, bubble, lineIdx, nextLineAt, overAt;
+
+  function reset() {
+    p = { x: 110, y: GROUND, vy: 0, jumps: 0, onGround: true, t: 0 };
+    obstacles = []; items = []; particles = [];
+    speed = 6; dist = 0; parathas = 0; meter = 0; bhai = 0;
+    nextSpawn = 300; shake = 0; bubble = null; lineIdx = 0; nextLineAt = 600;
+  }
+  reset();
+
+  const score = () => Math.floor(dist / 10) + parathas * 10;
+
+  function startGame() {
+    reset();
+    state = 'play';
+    startScreen.hidden = true;
+    overScreen.hidden = true;
+    say('Chal bhai, daud!');
+    beep(440, .12, 'square', .05, 880);
+  }
+
+  function say(text, frames = 120) { bubble = { text, left: frames }; }
+
+  function jump() {
+    if (state !== 'play') return;
+    if (p.onGround) {
+      p.vy = -13; p.onGround = false; p.jumps = 1;
+      beep(380, .14, 'square', .04, 700);
+    } else if (p.jumps < 2) {
+      p.vy = -12; p.jumps = 2;
+      beep(520, .14, 'square', .04, 900);
+      burst(p.x + 24, p.y, 6, C.chalk);
+    }
+  }
+
+  function burst(x, y, n, color, power = 3) {
+    for (let i = 0; i < n; i++) {
+      particles.push({
+        x, y,
+        vx: (Math.random() - 0.5) * power * 2,
+        vy: -Math.random() * power - 0.5,
+        life: 30 + Math.random() * 20,
+        max: 50,
+        r: 2 + Math.random() * 3,
+        color
+      });
+    }
+  }
+
+  function gameOver() {
+    state = 'over';
+    overAt = performance.now();
+    shake = reduceMotion ? 0 : 14;
+    const s = score();
+    const newBest = s > best;
+    if (newBest) best = s;
+    const titles = [
+      'Sheru bhai ko thoda aaram chahiye',
+      'Takkar ho gayi, bhai!',
+      'Aaj ka din Sheru ka nahi tha'
+    ];
+    overTitle.textContent = newBest && s > 0 ? 'Naya record, Sheru Bhai!' : titles[Math.floor(Math.random() * titles.length)];
+    overScore.textContent = 'Score ' + s + '   |   Best ' + best + '   |   Paratha ' + parathas;
+    beep(300, .5, 'sawtooth', .06, 70);
+    setTimeout(() => { if (state === 'over') overScreen.hidden = false; }, 450);
+  }
+
+  // ---------- spawning ----------
+  function spawn() {
+    const t = OBSTACLES[Math.floor(Math.random() * OBSTACLES.length)];
+    const o = { ...t, x: W + 40, smashed: false, vx: 0, vy: 0, rot: 0 };
+    obstacles.push(o);
+    if (Math.random() < 0.65) {
+      for (let i = 0; i < 3; i++) {
+        const cx = o.x + o.w / 2 + (i - 1) * 46;
+        const arc = 1 - Math.abs(i - 1) * 0.25;
+        items.push({ x: cx, y: GROUND - o.h - 38 - arc * 40, taken: false, phase: i });
+      }
+    } else if (Math.random() < 0.5) {
+      const y = GROUND - 30 - Math.random() * 50;
+      for (let i = 0; i < 3; i++) items.push({ x: o.x + 200 + i * 44, y, taken: false, phase: i });
+    }
+    nextSpawn = 340 + Math.random() * 190 + speed * 18;
+  }
+
+  // ---------- update ----------
+  function update(dt) {
+    p.t += dt;
+    speed = Math.min(13, speed + 0.0018 * dt);
+    dist += speed * dt;
+
+    // physics
+    p.vy += 0.7 * dt;
+    p.y += p.vy * dt;
+    if (p.y >= GROUND) { p.y = GROUND; p.vy = 0; p.onGround = true; p.jumps = 0; }
+
+    // spawn
+    nextSpawn -= speed * dt;
+    if (nextSpawn <= 0) spawn();
+
+    // bubble lines on milestones
+    if (dist / 10 > nextLineAt) {
+      say(LINES[lineIdx++ % LINES.length]);
+      nextLineAt += 500;
+    }
+    if (bubble && --bubble.left <= 0) bubble = null;
+
+    // bhai mode timer
+    if (bhai > 0) { bhai -= dt; if (bhai <= 0) { bhai = 0; say('Bhai Mode khatam. Phir kamaayenge!'); } }
+
+    const hit = { x: p.x + 8, y: p.y - 46, w: 38, h: 40 };
+
+    // obstacles
+    for (const o of obstacles) {
+      if (o.smashed) {
+        o.x += o.vx * dt; o.y += o.vy * dt; o.vy += 0.6 * dt; o.rot += 0.3 * dt;
+        continue;
+      }
+      o.x -= speed * dt;
+      const ob = { x: o.x + 8, y: GROUND - o.h + 8, w: o.w - 16, h: o.h - 12 };
+      const overlap = hit.x < ob.x + ob.w && hit.x + hit.w > ob.x && hit.y < ob.y + ob.h && hit.y + hit.h > ob.y;
+      if (overlap) {
+        if (bhai > 0) {
+          o.smashed = true; o.vx = 9 + Math.random() * 4; o.vy = -10 - Math.random() * 4; o.y = GROUND - o.h;
+          parathas += 2;
+          burst(o.x + o.w / 2, GROUND - o.h / 2, 14, C.marigold, 5);
+          shake = reduceMotion ? 0 : 6;
+          beep(200, .18, 'sawtooth', .06, 600);
+        } else {
+          gameOver();
+          return;
+        }
+      }
+    }
+    obstacles = obstacles.filter(o => o.x > -120 && o.x < W + 400 && (o.y === undefined || o.y < H + 100));
+
+    // items
+    for (const it of items) {
+      it.x -= speed * dt;
+      if (!it.taken && Math.abs(it.x - (p.x + 26)) < 28 && Math.abs(it.y - (p.y - 28)) < 34) {
+        it.taken = true;
+        parathas++;
+        burst(it.x, it.y, 8, C.marigold, 3);
+        beep(700 + Math.min(meter, 4) * 80, .09, 'triangle', .06, 1200);
+        if (bhai <= 0) {
+          meter++;
+          if (meter >= 5) {
+            meter = 0; bhai = 360;
+            say('BHAI MODE ON!', 140);
+            beep(300, .4, 'square', .06, 1000);
+          }
+        }
+      }
+    }
+    items = items.filter(it => !it.taken && it.x > -40);
+
+    // particles
+    for (const q of particles) { q.x += q.vx * dt; q.y += q.vy * dt; q.vy += 0.2 * dt; q.life -= dt; }
+    particles = particles.filter(q => q.life > 0);
+    if (bhai > 0 && Math.random() < 0.6) {
+      particles.push({ x: p.x + 4, y: p.y - 10 - Math.random() * 20, vx: -2 - Math.random() * 2, vy: (Math.random() - .5), life: 18, max: 18, r: 3, color: C.marigold });
+    }
+    if (shake > 0) shake = Math.max(0, shake - 0.6 * dt);
+  }
+
+  // ---------- drawing ----------
+  const hash = n => { const s = Math.sin(n * 127.1) * 43758.5453; return s - Math.floor(s); };
+
+  function drawEmoji(e, x, y, size, flip = false, rot = 0) {
+    ctx.save();
+    ctx.translate(x, y);
+    if (rot) ctx.rotate(rot);
+    if (flip) ctx.scale(-1, 1);
+    ctx.font = size + 'px ' + EMOJI_FONT;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText(e, 0, 0);
+    ctx.restore();
+  }
+
+  function drawBackground() {
+    // dusk sky
+    const g = ctx.createLinearGradient(0, 0, 0, GROUND);
+    g.addColorStop(0, '#2a1346');
+    g.addColorStop(0.55, '#8a2a6a');
+    g.addColorStop(1, '#ff8a3d');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+
+    // sun
+    ctx.fillStyle = 'rgba(255,214,102,0.95)';
+    ctx.beginPath(); ctx.arc(620, 150, 46, 0, Math.PI * 2); ctx.fill();
+
+    // far buildings
+    const sx = dist * 0.22;
+    const cols = [C.plum, '#6b2a7a', '#3b1a5c'];
+    for (let i = Math.floor(sx / 90) - 1; i < Math.floor(sx / 90) + 11; i++) {
+      const x = i * 90 - sx;
+      const h = 90 + hash(i) * 110;
+      ctx.fillStyle = cols[Math.floor(hash(i + 9) * 3)];
+      ctx.fillRect(x, GROUND - h, 86, h);
+      // dome on some buildings
+      if (hash(i + 3) > 0.7) {
+        ctx.beginPath(); ctx.arc(x + 43, GROUND - h, 26, Math.PI, 0); ctx.fill();
+      }
+      ctx.fillStyle = 'rgba(255,214,102,0.55)';
+      for (let wy = GROUND - h + 14; wy < GROUND - 24; wy += 26) {
+        for (let wx = x + 10; wx < x + 70; wx += 22) {
+          if (hash(i * 31 + wx + wy) > 0.45) ctx.fillRect(wx, wy, 8, 12);
+        }
+      }
+    }
+
+    // bunting
+    const bx = (dist * 0.5) % 160;
+    const flagCols = [C.marigold, C.magenta, C.teal, C.chalk];
+    for (let k = -1; k < 7; k++) {
+      const x0 = k * 160 - bx;
+      ctx.strokeStyle = C.chalk; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(x0, 18); ctx.quadraticCurveTo(x0 + 80, 52, x0 + 160, 18); ctx.stroke();
+      for (let f = 1; f < 8; f++) {
+        const t = f / 8;
+        const fx = x0 + t * 160;
+        const fy = (1 - t) * (1 - t) * 18 + 2 * (1 - t) * t * 52 + t * t * 18;
+        ctx.fillStyle = flagCols[(f + k + 40) % 4];
+        ctx.beginPath(); ctx.moveTo(fx - 7, fy + 1); ctx.lineTo(fx + 7, fy + 1); ctx.lineTo(fx, fy + 18); ctx.closePath(); ctx.fill();
+      }
+    }
+
+    // road
+    ctx.fillStyle = '#2b1b3d';
+    ctx.fillRect(0, GROUND, W, H - GROUND);
+    ctx.fillStyle = C.marigold;
+    ctx.fillRect(0, GROUND, W, 4);
+    const dx = (dist * 1) % 80;
+    ctx.fillStyle = C.chalk;
+    for (let x = -dx; x < W; x += 80) ctx.fillRect(x, GROUND + 38, 40, 5);
+    // truck-art stripe
+    ctx.fillStyle = C.magenta;
+    ctx.fillRect(0, H - 8, W, 8);
+    ctx.fillStyle = C.teal;
+    ctx.fillRect(0, H - 4, W, 4);
+  }
+
+  function drawPlayer() {
+    const bob = p.onGround ? Math.sin(p.t * 0.7) * 2.5 : 0;
+    const x = p.x + 26, y = p.y + bob;
+    if (bhai > 0) {
+      const pulse = 0.6 + Math.sin(p.t * 0.4) * 0.2;
+      const gr = ctx.createRadialGradient(x, y - 28, 6, x, y - 28, 62);
+      gr.addColorStop(0, 'rgba(255,214,102,' + pulse + ')');
+      gr.addColorStop(1, 'rgba(255,214,102,0)');
+      ctx.fillStyle = gr;
+      ctx.beginPath(); ctx.arc(x, y - 28, 62, 0, Math.PI * 2); ctx.fill();
+    }
+    // shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+    const sh = 1 - Math.min(1, (GROUND - p.y) / 160) * 0.5;
+    ctx.beginPath(); ctx.ellipse(x, GROUND + 4, 26 * sh, 5 * sh, 0, 0, Math.PI * 2); ctx.fill();
+
+    const tilt = p.onGround ? 0 : Math.max(-0.3, Math.min(0.3, p.vy * 0.02));
+    drawEmoji('🐕', x, y - 4, bhai > 0 ? 66 : 58, true, tilt);
+    // red bandana
+    ctx.fillStyle = C.magenta;
+    ctx.fillRect(x + 6, y - 44 + bob * 0, 12, 5);
+    // sunglasses on bhai mode
+    if (bhai > 0) drawEmoji('😎', x + 16, y - 36, 22);
+  }
+
+  function drawBubble() {
+    if (!bubble) return;
+    ctx.font = '700 15px "Trebuchet MS", sans-serif';
+    const tw = ctx.measureText(bubble.text).width;
+    const bw = tw + 24, bh = 30;
+    const bx = Math.min(W - bw - 8, p.x - 10), by = Math.max(56, p.y - 120);
+    ctx.fillStyle = C.chalk;
+    ctx.strokeStyle = C.ink; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, 8); ctx.fill(); ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(bx + 24, by + bh); ctx.lineTo(bx + 34, by + bh + 10); ctx.lineTo(bx + 40, by + bh);
+    ctx.fillStyle = C.chalk; ctx.fill();
+    ctx.fillStyle = C.ink; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.fillText(bubble.text, bx + 12, by + bh / 2 + 1);
+  }
+
+  function drawHUD() {
+    ctx.textBaseline = 'top';
+    ctx.font = '24px ' + HUD_FONT;
+    ctx.textAlign = 'left';
+    ctx.lineWidth = 4; ctx.strokeStyle = C.ink;
+    const s = 'Score ' + score();
+    ctx.strokeText(s, 14, 66); ctx.fillStyle = C.chalk; ctx.fillText(s, 14, 66);
+    ctx.textAlign = 'right';
+    const b = 'Best ' + best;
+    ctx.strokeText(b, W - 14, 66); ctx.fillStyle = C.marigold; ctx.fillText(b, W - 14, 66);
+
+    // paratha meter
+    const mx = 14, my = 98;
+    ctx.textAlign = 'left';
+    if (bhai > 0) {
+      ctx.fillStyle = C.ink; ctx.fillRect(mx, my, 150, 16);
+      ctx.fillStyle = C.marigold; ctx.fillRect(mx, my, 150 * (bhai / 360), 16);
+      ctx.strokeStyle = C.chalk; ctx.lineWidth = 2; ctx.strokeRect(mx, my, 150, 16);
+      ctx.font = '14px ' + HUD_FONT; ctx.fillStyle = C.chalk;
+      ctx.fillText('BHAI MODE', mx + 160, my + 1);
+    } else {
+      for (let i = 0; i < 5; i++) {
+        ctx.globalAlpha = i < meter ? 1 : 0.28;
+        drawEmoji('🫓', mx + 14 + i * 30, my + 24, 26);
+      }
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  function render() {
+    ctx.save();
+    ctx.clearRect(0, 0, W, H);
+    if (shake > 0) ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
+    drawBackground();
+
+    for (const it of items) {
+      const bob = Math.sin(p.t * 0.15 + it.phase) * 3;
+      drawEmoji('🫓', it.x, it.y + bob + 10, 28);
+    }
+    for (const o of obstacles) {
+      if (o.smashed) drawEmoji(o.e, o.x + o.w / 2, o.y + o.h / 2, o.size, false, o.rot);
+      else drawEmoji(o.e, o.x + o.w / 2, GROUND + 4, o.size);
+    }
+    drawPlayer();
+    for (const q of particles) {
+      ctx.globalAlpha = Math.max(0, q.life / q.max);
+      ctx.fillStyle = q.color;
+      ctx.beginPath(); ctx.arc(q.x, q.y, q.r, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    drawBubble();
+    drawHUD();
+    ctx.restore();
+  }
+
+  // ---------- loop ----------
+  function loop(ts) {
+    const dt = Math.min((ts - last) / 16.667, 2.2) || 1;
+    last = ts;
+    if (state === 'play') update(dt);
+    else {
+      p.t += dt;
+      if (shake > 0) shake = Math.max(0, shake - 0.6 * dt);
+      if (state === 'start') { dist += 1.5 * dt; }
+    }
+    render();
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(t => { last = t; loop(t); });
+
+  // ---------- input ----------
+  function action() {
+    if (state === 'play') jump();
+    else if (state === 'start') startGame();
+    else if (state === 'over' && performance.now() - overAt > 600) startGame();
+  }
+  window.addEventListener('keydown', e => {
+    if (e.repeat) return;
+    if (['Space', 'ArrowUp', 'KeyW'].includes(e.code)) {
+      e.preventDefault();
+      if (document.activeElement && document.activeElement.tagName === 'BUTTON' && e.code === 'Space') {
+        // let focused buttons handle their own activation
+        return;
+      }
+      action();
+    }
+  });
+  canvas.addEventListener('pointerdown', e => { e.preventDefault(); if (state === 'play') jump(); });
+  startBtn.addEventListener('click', () => { if (state === 'start') startGame(); });
+  againBtn.addEventListener('click', () => { if (state === 'over') startGame(); });
+  startBtn.focus({ preventScroll: true });
+})();
+</script>
+</body>
+</html>
