@@ -1,0 +1,900 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Ayansh: Temple Escape</title>
+<style>
+  :root {
+    --night: #1a1410;
+    --saffron: #f2a33a;
+    --ember: #c8431f;
+    --moss: #4f7a46;
+    --sand: #f6e6c8;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body {
+    background: var(--night);
+    color: var(--sand);
+    font-family: "Trebuchet MS", "Segoe UI", system-ui, sans-serif;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+    padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+    -webkit-tap-highlight-color: transparent;
+    touch-action: none; user-select: none; -webkit-user-select: none;
+    overflow: hidden;
+  }
+  .stage {
+    position: relative;
+    width: 100%;
+    max-width: min(980px, calc((100vh - 64px) * 16 / 9));
+    aspect-ratio: 16 / 9;
+    border: 3px solid var(--saffron);
+    border-radius: 8px;
+    box-shadow: 0 0 0 3px var(--ember), 0 14px 40px rgba(0,0,0,.6);
+    overflow: hidden;
+    background: #2a1d14;
+  }
+  @media (orientation: portrait) {
+    .stage { aspect-ratio: 9 / 16; max-width: min(100%, calc((100vh - 64px) * 9 / 16)); }
+  }
+  canvas { width: 100%; height: 100%; display: block; touch-action: none; }
+  .overlay {
+    position: absolute; inset: 0;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center; gap: 10px; padding: 16px;
+    background: linear-gradient(180deg, rgba(26,20,16,.55), rgba(26,20,16,.88));
+    overflow-y: auto; touch-action: pan-y;
+  }
+  .overlay[hidden] { display: none; }
+  .overlay > * { flex-shrink: 0; }
+  .overlay::before, .overlay::after { content: ''; margin: auto; }
+  .overlay h2 {
+    font-family: Georgia, "Times New Roman", serif; font-weight: 700;
+    font-size: clamp(26px, 6vw, 46px); line-height: 1.05; color: var(--saffron);
+    text-shadow: 0 3px 0 var(--ember), 0 6px 18px rgba(0,0,0,.6);
+  }
+  .overlay p { font-size: clamp(13px, 2.2vw, 17px); max-width: 44ch; line-height: 1.45; }
+  .how { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; text-align: left; font-size: clamp(12px, 2vw, 15px); background: rgba(0,0,0,.35); padding: 10px 14px; border-radius: 8px; border: 1px solid rgba(246,230,200,.2); }
+  .how b { color: var(--saffron); }
+  .stats { font-size: clamp(15px, 3vw, 22px); font-weight: 700; }
+  button {
+    font: inherit; font-weight: 800; font-size: clamp(16px, 3vw, 21px);
+    background: var(--saffron); color: var(--night);
+    border: 3px solid var(--sand); border-radius: 8px;
+    padding: 11px 30px; cursor: pointer; box-shadow: 0 5px 0 var(--ember);
+    transition: transform .08s, box-shadow .08s; touch-action: manipulation;
+  }
+  button:active { transform: translateY(4px); box-shadow: 0 1px 0 var(--ember); }
+  button:focus-visible { outline: 3px solid var(--sand); outline-offset: 3px; }
+  .bar { display: flex; gap: 12px; align-items: center; font-size: 12px; opacity: .85; }
+  .bar button { font-size: 12px; padding: 3px 12px; box-shadow: 0 2px 0 var(--ember); border-width: 2px; }
+  @media (max-height: 520px) { .bar { display: none; } }
+</style>
+</head>
+<body>
+  <div class="stage" id="stage">
+    <canvas id="game" aria-label="Ayansh: Temple Escape game"></canvas>
+
+    <div class="overlay" id="startScreen">
+      <h2>Ayansh: Temple Escape</h2>
+      <p>Purane mandir ka khazana uthake Ayansh bhaag raha hai. Bandar peeche hain. Rukna mat!</p>
+      <div class="how">
+        <b>Swipe left/right</b><span>Lane badlo. Mod par us taraf swipe karo jis taraf raasta mud raha hai.</span>
+        <b>Swipe up</b><span>Kudo (gaddhe, patthar, aag)</span>
+        <b>Swipe down</b><span>Phislo (lakdi ke neeche se)</span>
+      </div>
+      <button id="startBtn">Daudo!</button>
+      <p style="font-size:12px;opacity:.75" class="kbd">Keyboard: Arrow keys ya WASD, Space = jump</p>
+    </div>
+
+    <div class="overlay" id="overScreen" hidden>
+      <h2 id="overTitle">Ayansh ruk gaya</h2>
+      <p class="stats" id="overScore"></p>
+      <button id="againBtn">Phir se daudo</button>
+    </div>
+  </div>
+
+  <div class="bar">
+    <span>Swipe: lane / mod / kudo / phislo</span>
+    <button id="muteBtn" aria-pressed="false">Sound: on</button>
+  </div>
+
+<script>
+(() => {
+  'use strict';
+  const stage = document.getElementById('stage');
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  let W = 960, H = 540, dpr = 1, F = 600, CX = 480, CY = 230;
+
+  function resize() {
+    W = Math.max(200, stage.clientWidth); H = Math.max(200, stage.clientHeight);
+    dpr = Math.min(window.devicePixelRatio || 1, 1.75);
+    canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+    F = (W / H < 1) ? 0.9 * W : 0.62 * W;
+    CX = W / 2; CY = H * 0.46;
+  }
+  window.addEventListener('resize', resize);
+  if (window.ResizeObserver) new ResizeObserver(resize).observe(stage);
+  resize();
+
+  // ---------- constants & helpers ----------
+  const RW = 9, LW = 2.6, TL = 5;
+  const NEAR = 0.35, FAR = 125, FOG0 = 26, FOG1 = 120;
+  const FOG = [226, 164, 108];
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const rint = (a, b) => Math.floor(rnd(a, b + 1));
+  const hash = n => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+  const mixc = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const norm = a => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+
+  const COL = {
+    stone: [170, 150, 124], moss: [96, 126, 70], wall: [138, 118, 96], wallTop: [158, 138, 112],
+    trunk: [88, 60, 38], leafA: [34, 82, 46], leafB: [60, 116, 56], leafC: [24, 64, 40], leafD: [86, 130, 60],
+    rock: [120, 116, 108], rockB: [96, 92, 88], fireA: [255, 118, 24], fireB: [255, 208, 72],
+    pit: [20, 14, 14], pitWall: [70, 54, 44], log: [104, 70, 42], logB: [150, 104, 60],
+    skin: [196, 132, 84], shirt: [232, 124, 30], pants: [58, 66, 96], shoes: [40, 30, 26],
+    hair: [18, 14, 14], band: [212, 30, 44], pack: [122, 80, 46], roll: [178, 150, 98],
+    furA: [44, 32, 36], furB: [28, 20, 24], eye: [255, 60, 40], gold: [255, 200, 40], glyph: [244, 196, 70]
+  };
+
+  // ---------- camera & polygons ----------
+  const cam = {
+    x: 0, y: 0, z: 0, fx: 0, fy: 0, fz: 1, rx: 1, ry: 0, rz: 0, ux: 0, uy: 1, uz: 0,
+    off: [0, 3, -6], look: [0, 1, 9], base: [0, 0, 0]
+  };
+  let LG = [0, 1, 0];
+  let ground = [], objs = [];
+
+  function setCamera(pos, target) {
+    cam.x = pos[0]; cam.y = pos[1]; cam.z = pos[2];
+    const f = norm(sub(target, pos));
+    const r = norm(cross([0, 1, 0], f));
+    const u = cross(f, r);
+    cam.fx = f[0]; cam.fy = f[1]; cam.fz = f[2];
+    cam.rx = r[0]; cam.ry = r[1]; cam.rz = r[2];
+    cam.ux = u[0]; cam.uy = u[1]; cam.uz = u[2];
+    const hf = norm([f[0], 0, f[2]]);
+    LG = norm([0.75 * 0 + r[0] * -0.3 + hf[0] * -0.45, 0.75, r[2] * -0.3 + hf[2] * -0.45]);
+  }
+  function toView(p) {
+    const vx = p[0] - cam.x, vy = p[1] - cam.y, vz = p[2] - cam.z;
+    return [vx * cam.rx + vy * cam.ry + vz * cam.rz, vx * cam.ux + vy * cam.uy + vz * cam.uz, vx * cam.fx + vy * cam.fy + vz * cam.fz];
+  }
+  function clipNear(v) {
+    const out = [];
+    for (let i = 0; i < v.length; i++) {
+      const a = v[i], b = v[(i + 1) % v.length];
+      const ain = a[2] >= NEAR, bin = b[2] >= NEAR;
+      if (ain) out.push(a);
+      if (ain !== bin) {
+        const t = (NEAR - a[2]) / (b[2] - a[2]);
+        out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, NEAR]);
+      }
+    }
+    return out;
+  }
+  function shadeColor(rgb, n, z, glow) {
+    let k = 1;
+    if (n) k = 0.42 + 0.72 * Math.max(0, dot(n, LG));
+    let t = clamp((z - FOG0) / (FOG1 - FOG0), 0, 1); t = t * t * (3 - 2 * t);
+    const r = rgb[0] * k, g = rgb[1] * k * 0.98, b = rgb[2] * k * 0.92;
+    const m = glow ? 1.25 : 1;
+    return 'rgb(' + clamp(Math.round((r * (1 - t) + FOG[0] * t) * m), 0, 255) + ',' +
+      clamp(Math.round((g * (1 - t) + FOG[1] * t) * m), 0, 255) + ',' +
+      clamp(Math.round((b * (1 - t) + FOG[2] * t) * m), 0, 255) + ')';
+  }
+  function addPoly(list, wpts, rgb, n, stroke, glow) {
+    const v = new Array(wpts.length);
+    let zs = 0, front = false;
+    for (let i = 0; i < wpts.length; i++) { v[i] = toView(wpts[i]); zs += v[i][2]; if (v[i][2] >= NEAR) front = true; }
+    if (!front) return;
+    const c = clipNear(v);
+    if (c.length < 3) return;
+    const z = Math.max(NEAR, zs / v.length);
+    const pts = new Array(c.length * 2);
+    for (let i = 0; i < c.length; i++) {
+      pts[i * 2] = CX + F * c[i][0] / c[i][2];
+      pts[i * 2 + 1] = CY - F * c[i][1] / c[i][2];
+    }
+    list.push({ p: pts, c: shadeColor(rgb, n, z, glow), z, s: stroke });
+  }
+  function addSprite(list, kind, p, r, extra) {
+    const v = toView(p);
+    if (v[2] < NEAR) return;
+    list.push({ sprite: kind, x: CX + F * v[0] / v[2], y: CY - F * v[1] / v[2], r: F * r / v[2], z: v[2], e: extra });
+  }
+  const BOXF = [[0, 2, 6, 4], [1, 3, 7, 5], [0, 1, 5, 4], [2, 3, 7, 6], [0, 1, 3, 2], [4, 5, 7, 6]];
+  function solid(list, verts, faces, rgb, stroke = true) {
+    const ctr = [0, 0, 0];
+    for (const v of verts) { ctr[0] += v[0]; ctr[1] += v[1]; ctr[2] += v[2]; }
+    ctr[0] /= verts.length; ctr[1] /= verts.length; ctr[2] /= verts.length;
+    for (const f of faces) {
+      const a = verts[f[0]], b = verts[f[1]], c = verts[f[2]];
+      let n = norm(cross(sub(b, a), sub(c, a)));
+      const fc = [0, 0, 0];
+      for (const i of f) { fc[0] += verts[i][0]; fc[1] += verts[i][1]; fc[2] += verts[i][2]; }
+      fc[0] /= f.length; fc[1] /= f.length; fc[2] /= f.length;
+      if (dot(n, sub(fc, ctr)) < 0) n = [-n[0], -n[1], -n[2]];
+      if (dot(n, [cam.x - fc[0], cam.y - fc[1], cam.z - fc[2]]) <= 0) continue;
+      addPoly(list, f.map(i => verts[i]), rgb, n, stroke);
+    }
+  }
+  function boxVerts(cx, cy, cz, hx, hy, hz, T) {
+    const out = [];
+    for (let i = 0; i < 8; i++) out.push(T([cx + ((i & 1) ? hx : -hx), cy + ((i & 2) ? hy : -hy), cz + ((i & 4) ? hz : -hz)]));
+    return out;
+  }
+
+  // ---------- track segments ----------
+  let segs = [], cur = 0, segCounter = 0;
+  const segPt = (s, x, y, u) => [s.P[0] + s.r[0] * x + s.d[0] * u, y, s.P[2] + s.r[2] * x + s.d[2] * u];
+
+  function subtractGaps(a, b, gaps) {
+    let ranges = [[a, b]];
+    for (const g of gaps) {
+      const next = [];
+      for (const r of ranges) {
+        if (g[1] <= r[0] || g[0] >= r[1]) { next.push(r); continue; }
+        if (g[0] > r[0]) next.push([r[0], g[0]]);
+        if (g[1] < r[1]) next.push([g[1], r[1]]);
+      }
+      ranges = next;
+    }
+    const out = [];
+    for (const r of ranges) for (let u = r[0]; u < r[1] - 0.01; u += TL) out.push([u, Math.min(u + TL, r[1])]);
+    return out;
+  }
+
+  function genSeg(P, th, first, demo) {
+    const Ls = first ? 215 : rint(150, 250);
+    const s = {
+      id: segCounter++, P, th, Ls, first, turn: Math.random() < 0.5 ? -1 : 1,
+      d: [Math.sin(th), 0, Math.cos(th)], r: [Math.cos(th), 0, -Math.sin(th)],
+      obs: [], coins: [], trees: [], arches: [], gaps: []
+    };
+    if (!demo) {
+      let u = first ? 75 : 48;
+      while (u < Ls - 58) {
+        const roll = Math.random();
+        const lane = rint(-1, 1);
+        const o = { hit: false, lane };
+        if (roll < 0.28) { Object.assign(o, { type: 'rock', x0: lane * LW - 0.85, x1: lane * LW + 0.85, u0: u, u1: u + 1.5, y0: 0, y1: 1.0 }); s.obs.push(o); }
+        else if (roll < 0.43) {
+          for (let l = -1; l <= 1; l++) if (l !== lane) s.obs.push({ hit: false, lane: l, type: 'rock', x0: l * LW - 0.85, x1: l * LW + 0.85, u0: u, u1: u + 1.5, y0: 0, y1: 1.0 });
+        }
+        else if (roll < 0.60) { Object.assign(o, { type: 'fire', x0: lane * LW - 0.7, x1: lane * LW + 0.7, u0: u, u1: u + 1.3, y0: 0, y1: 1.4 }); s.obs.push(o); }
+        else if (roll < 0.78) { Object.assign(o, { type: 'beam', x0: -RW / 2, x1: RW / 2, u0: u, u1: u + 1.1, y0: 1.2, y1: 2.2 }); s.obs.push(o); }
+        else { const gl = rnd(5, 6.5); Object.assign(o, { type: 'gap', x0: -RW / 2, x1: RW / 2, u0: u, u1: u + gl, y0: -9, y1: 0 }); s.obs.push(o); s.gaps.push([u, u + gl]); u += gl; }
+        // coins
+        if (Math.random() < 0.6) {
+          if (o.type === 'rock' || o.type === 'fire') {
+            for (let i = 0; i < 7; i++) s.coins.push({ lx: lane * LW, u: u - 4 + i * 1.5, y: 1.0 + 1.55 * Math.sin(Math.PI * i / 6), got: false });
+          } else if (o.type === 'gap') {
+            for (let i = 0; i < 7; i++) s.coins.push({ lx: lane * LW, u: o.u0 - 1.5 + i * ((o.u1 - o.u0 + 3) / 6), y: 1.0 + 1.5 * Math.sin(Math.PI * i / 6), got: false });
+          } else {
+            for (let i = 0; i < 5; i++) s.coins.push({ lx: lane * LW, u: u - 11 + i * 1.7, y: 1.0, got: false });
+          }
+        }
+        u += Math.max(18, (game.speed || 14) * rnd(1.25, 1.8));
+        // free coin trail between obstacles
+        if (Math.random() < 0.4 && u < Ls - 70) {
+          const l2 = rint(-1, 1);
+          for (let i = 0; i < 6; i++) s.coins.push({ lx: l2 * LW, u: u - 10 + i * 1.7, y: 1.0, got: false });
+        }
+      }
+    }
+    // tiles
+    s.tiles = subtractGaps(first ? -16 : 0, Ls + RW / 2, s.gaps);
+    // trees
+    for (let u = first ? -10 : 2; u < Ls + RW; u += rnd(5, 9)) {
+      for (const side of [-1, 1]) {
+        if (Math.random() < 0.18) continue;
+        if (side === s.turn && u > Ls - RW / 2 - 3) continue;
+        s.trees.push({ side, u, off: RW / 2 + rnd(3.5, 20), h: rnd(5, 9.5), kind: Math.random() < 0.5 ? 0 : 1, rot: Math.random() * 3, w: rnd(0.8, 1.3) });
+      }
+    }
+    // arches
+    const na = rint(1, 2);
+    for (let i = 0; i < na; i++) s.arches.push({ u: rnd(30, Ls - 45) });
+    return s;
+  }
+
+  function nextSegFrom(last, demo) {
+    const P = [last.P[0] + last.d[0] * last.Ls, 0, last.P[2] + last.d[2] * last.Ls];
+    return genSeg(P, last.th + last.turn * Math.PI / 2, false, demo);
+  }
+
+  // ---------- game state ----------
+  let state = 'start', last = 0, best = 0, muted = false;
+  try { best = parseInt(localStorage.getItem('ayansh_best') || '0', 10) || 0; } catch (e) {}
+  const game = { dist: 0, coins: 0, speed: 14, t: 0, stumble: 0, shake: 0, flash: 0, reason: '', overAt: 0, demo: true, chase: 16, turnFlash: 0 };
+  const P = { u: 0, lx: 0, lane: 0, y: 0, vy: 0, ground: true, slide: 0, phase: 0, falling: false, pending: null };
+
+  function newGame(demo) {
+    segCounter = 0;
+    game.demo = !!demo;
+    game.dist = 0; game.coins = 0; game.speed = demo ? 15 : 14; game.t = 0; game.stumble = 0; game.shake = 0; game.flash = 0; game.chase = 16;
+    Object.assign(P, { u: 0, lx: 0, lane: 0, y: 0, vy: 0, ground: true, slide: 0, phase: 0, falling: false, pending: null });
+    const s0 = genSeg([0, 0, 0], 0, true, demo);
+    segs = [s0]; cur = 0;
+    segs.push(nextSegFrom(segs[0], demo)); segs.push(nextSegFrom(segs[1], demo)); segs.push(nextSegFrom(segs[2], demo));
+    updateCamera(0, true);
+  }
+
+  function basePt() { const s = segs[cur]; return segPt(s, P.lx * 0.55, 0, P.u); }
+
+  function updateCamera(dt, snap) {
+    const s = segs[cur];
+    const base = basePt();
+    const portrait = W / H < 1;
+    const CD = portrait ? 5.8 : 6.4, CH = portrait ? 3.4 : 3.0, LA = 9;
+    const des = [-s.d[0] * CD, CH + Math.max(0, P.y) * 0.35, -s.d[2] * CD];
+    const lk = [s.d[0] * LA, 1.0 + Math.max(0, P.y) * 0.5, s.d[2] * LA];
+    if (snap) { cam.off = des; cam.look = lk; }
+    else {
+      const k = Math.min(1, dt * 6);
+      for (let i = 0; i < 3; i++) { cam.off[i] += (des[i] - cam.off[i]) * k; cam.look[i] += (lk[i] - cam.look[i]) * k; }
+    }
+    cam.base = base;
+  }
+
+  function doTurn() {
+    const oldBase = basePt();
+    cur++;
+    P.u = 0; P.lx = 0; P.lane = 0; P.pending = null;
+    const nb = basePt();
+    for (let i = 0; i < 3; i++) { cam.off[i] += oldBase[i] - nb[i]; cam.look[i] += oldBase[i] - nb[i]; }
+    while (segs.length < cur + 4) segs.push(nextSegFrom(segs[segs.length - 1], game.demo));
+    while (cur > 1) { segs.shift(); cur--; }
+    game.turnFlash = 0.35;
+    beep(520, .12, 'triangle', .05, 880);
+  }
+
+  // ---------- audio ----------
+  let actx = null;
+  function beep(freq, dur, type = 'square', vol = 0.05, slideTo = null) {
+    if (muted) return;
+    try {
+      actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+      if (actx.state === 'suspended') actx.resume();
+      const o = actx.createOscillator(), g = actx.createGain();
+      o.type = type; o.frequency.setValueAtTime(freq, actx.currentTime);
+      if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, actx.currentTime + dur);
+      g.gain.setValueAtTime(vol, actx.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.0001, actx.currentTime + dur);
+      o.connect(g); g.connect(actx.destination); o.start(); o.stop(actx.currentTime + dur);
+    } catch (e) {}
+  }
+  const muteBtn = document.getElementById('muteBtn');
+  muteBtn.addEventListener('click', () => {
+    muted = !muted; muteBtn.textContent = 'Sound: ' + (muted ? 'off' : 'on'); muteBtn.setAttribute('aria-pressed', String(muted));
+  });
+
+  // ---------- actions ----------
+  function jump() {
+    if (state !== 'play' || P.falling) return;
+    if (P.ground) { P.vy = 9.4; P.ground = false; P.slide = 0; beep(300, .16, 'sine', .07, 620); }
+  }
+  function slide() {
+    if (state !== 'play' || P.falling) return;
+    if (P.ground) { P.slide = 0.8; beep(200, .2, 'sawtooth', .03, 90); }
+    else P.vy = -15;
+  }
+  function steer(dir) {
+    if (state !== 'play' || P.falling) return;
+    const s = segs[cur], toEnd = s.Ls - P.u;
+    if (toEnd < 40) {
+      if (toEnd <= 16) { if (dir === s.turn) doTurn(); }
+      else P.pending = dir;
+      return;
+    }
+    P.lane = clamp(P.lane + dir, -1, 1);
+    beep(420, .06, 'triangle', .03, 520);
+  }
+
+  // ---------- update ----------
+  function update(dt) {
+    const s = segs[cur];
+    const playing = state === 'play';
+    game.t += dt;
+    if (game.stumble > 0) game.stumble -= dt;
+    if (game.turnFlash > 0) game.turnFlash -= dt;
+    if (game.shake > 0) game.shake = Math.max(0, game.shake - dt * 14);
+    if (game.flash > 0) game.flash = Math.max(0, game.flash - dt * 1.6);
+
+    const target = game.demo ? 15 : Math.min(30, 14 + game.dist * 0.011) * (game.stumble > 0 ? 0.8 : 1);
+    game.speed += (target - game.speed) * Math.min(1, dt * 3);
+    const v = P.falling ? game.speed * 0.5 : game.speed;
+    P.u += v * dt; game.dist += v * dt * (game.demo ? 0 : 1);
+    P.phase += v * dt * 0.62;
+
+    // lateral & vertical
+    P.lx += (P.lane * LW - P.lx) * Math.min(1, dt * 13);
+    if (P.slide > 0) P.slide -= dt;
+    const wasAir = !P.ground;
+    P.vy -= 26 * dt; P.y += P.vy * dt;
+    if (!P.falling) {
+      const overGap = s.gaps.some(g => P.u > g[0] + 0.25 && P.u < g[1] - 0.25);
+      if (P.y <= 0) {
+        if (overGap && playing) { P.falling = true; }
+        else { P.y = 0; P.vy = 0; P.ground = true; if (wasAir) beep(110, .08, 'sine', .06, 70); }
+      } else P.ground = false;
+    }
+    if (P.falling && P.y < -9 && playing) endGame('Gaddhe mein gir gaye!');
+
+    // chasers
+    const chaseTarget = game.stumble > 0 ? 3.6 : 17;
+    game.chase += (chaseTarget - game.chase) * Math.min(1, dt * 2.2);
+
+    // auto turn in demo
+    if (game.demo && s.Ls - P.u <= 12) doTurn();
+
+    const sg = segs[cur];
+    const toEnd = sg.Ls - P.u;
+    if (playing) {
+      if (P.pending !== null && toEnd <= 16) { if (P.pending === sg.turn) { doTurn(); } P.pending = null; }
+      else if (toEnd < -2) P.pending = null;
+      if (P.u > sg.Ls + RW / 2 - 1.3 && segs[cur] === sg) endGame('Deewar se takra gaye!');
+
+      // obstacle collisions
+      const bx0 = P.lx - 0.38, bx1 = P.lx + 0.38, bu0 = P.u - 0.35, bu1 = P.u + 0.35;
+      const by0 = P.y, by1 = P.y + (P.slide > 0 ? 0.65 : 1.75);
+      for (const o of sg.obs) {
+        if (o.hit || o.type === 'gap') continue;
+        if (bx1 > o.x0 && bx0 < o.x1 && bu1 > o.u0 && bu0 < o.u1 && by1 > o.y0 && by0 < o.y1) {
+          o.hit = true;
+          if (game.stumble > 0) { endGame('Bandar ne pakad liya!'); return; }
+          game.stumble = 6; game.shake = 9; game.flash = 1; game.speed *= 0.65;
+          beep(150, .25, 'sawtooth', .08, 55);
+        }
+      }
+      // coins
+      for (const c of sg.coins) {
+        if (c.got) continue;
+        if (Math.abs(c.u - P.u) < 1.0 && Math.abs(c.lx - P.lx) < 1.0 && Math.abs((c.y) - (P.y + 0.9)) < 1.3) {
+          c.got = true; game.coins++; beep(880 + (game.coins % 5) * 90, .08, 'triangle', .06, 1500);
+        }
+      }
+    }
+    while (segs.length < cur + 4) segs.push(nextSegFrom(segs[segs.length - 1], game.demo));
+    updateCamera(dt, false);
+  }
+
+  // ---------- characters ----------
+  function makeT(origin, theta, rots, sc) {
+    const ct = Math.cos(theta), st = Math.sin(theta);
+    return p => {
+      let x = p[0], y = p[1], z = p[2];
+      for (const r of rots) {
+        const dy = y - r.py, dz = z - r.pz, c = Math.cos(r.a), sn = Math.sin(r.a);
+        y = r.py + dy * c - dz * sn; z = r.pz + dy * sn + dz * c;
+      }
+      x *= sc; y *= sc; z *= sc;
+      return [origin[0] + x * ct + z * st, origin[1] + y, origin[2] - x * st + z * ct];
+    };
+  }
+
+  function drawRunner(list, origin, theta, o) {
+    const pal = o.pal, sc = o.scale || 1, hip = 0.92;
+    const ph = o.phase;
+    let legA = [Math.sin(ph) * 0.85, -Math.sin(ph) * 0.85];
+    let kneeA = [Math.max(0, legA[0]) * 0.95 + 0.1, Math.max(0, legA[1]) * 0.95 + 0.1];
+    let armA = [-legA[0] * 0.95, -legA[1] * 0.95];
+    let elbow = -0.95, pitch = o.lean !== undefined ? o.lean : 0.16, yoff = Math.abs(Math.sin(ph)) * 0.07;
+    if (o.slide > 0) {
+      const k = Math.min(1, o.slide * 3);
+      pitch = -1.35 * k; yoff = -0.52 * k;
+      legA = [-0.12, -0.12]; kneeA = [0, 0]; armA = [-0.5, -0.5]; elbow = -0.2;
+    } else if (!o.ground) {
+      legA = [-0.95, 0.65]; kneeA = [0.15, 0.95]; armA = [-2.5, -2.3]; elbow = -0.4; yoff = 0;
+    }
+    const org = [origin[0], origin[1] + yoff * sc, origin[2]];
+    const body = { py: hip, pz: 0, a: pitch };
+    const part = (cx, cy, cz, hx, hy, hz, rots, col, stroke = true) => {
+      const T = makeT(org, theta, rots, sc);
+      solid(list, boxVerts(cx, cy, cz, hx, hy, hz, T), BOXF, col, stroke);
+    };
+    // legs
+    for (let i = 0; i < 2; i++) {
+      const x = i === 0 ? -0.17 : 0.17;
+      const thigh = { py: hip, pz: 0, a: legA[i] };
+      part(x, hip - 0.23, 0, 0.12, 0.23, 0.13, [thigh, body], pal.pants);
+      const knee = { py: hip - 0.46, pz: 0, a: kneeA[i] };
+      part(x, hip - 0.46 - 0.2, 0, 0.105, 0.2, 0.115, [knee, thigh, body], pal.pants);
+      part(x, 0.06, 0.05, 0.12, 0.06, 0.17, [knee, thigh, body], pal.shoes);
+    }
+    // torso + pack
+    part(0, hip + 0.32, 0, 0.3, 0.31, 0.17, [body], pal.shirt);
+    if (pal.pack) {
+      part(0, hip + 0.3, -0.27, 0.21, 0.24, 0.1, [body], pal.pack);
+      part(0, hip + 0.6, -0.27, 0.23, 0.07, 0.09, [body], pal.roll);
+    }
+    // head, hair, band
+    part(0, hip + 0.82, 0.0, 0.17, 0.17, 0.17, [body], pal.skin);
+    part(0, hip + 0.97, -0.02, 0.19, 0.08, 0.19, [body], pal.hair);
+    part(0, hip + 0.84, -0.12, 0.185, 0.16, 0.08, [body], pal.hair);
+    if (pal.band) {
+      part(0, hip + 0.86, 0, 0.195, 0.035, 0.195, [body], pal.band);
+      const flap = Math.sin(ph * 1.3) * 0.18;
+      part(flap, hip + 0.86, -0.34, 0.03, 0.03, 0.17, [body], pal.band);
+    }
+    if (pal.eye) {
+      part(-0.08, hip + 0.84, 0.17, 0.035, 0.03, 0.02, [body], pal.eye, false);
+      part(0.08, hip + 0.84, 0.17, 0.035, 0.03, 0.02, [body], pal.eye, false);
+    }
+    // arms
+    for (let i = 0; i < 2; i++) {
+      const x = i === 0 ? -0.39 : 0.39, sy = hip + 0.58;
+      const sh = { py: sy, pz: 0, a: armA[i] };
+      part(x, sy - 0.18, 0, 0.085, 0.18, 0.095, [sh, body], pal.shirt);
+      const el = { py: sy - 0.36, pz: 0, a: elbow };
+      part(x, sy - 0.36 - 0.16, 0, 0.075, 0.16, 0.085, [el, sh, body], pal.arm || pal.skin);
+    }
+    if (o.label) {
+      const head = makeT(org, theta, [body], sc)([0, hip + 1.25, 0]);
+      const v = toView(head);
+      if (v[2] > NEAR) list.push({ sprite: 'label', x: CX + F * v[0] / v[2], y: CY - F * v[1] / v[2], r: 1, z: v[2] - 0.5, e: o.label });
+    }
+  }
+
+  const PAL_HERO = { pants: COL.pants, shoes: COL.shoes, shirt: COL.shirt, skin: COL.skin, hair: COL.hair, band: COL.band, pack: COL.pack, roll: COL.roll };
+  const PAL_MONKEY = { pants: COL.furB, shoes: COL.furB, shirt: COL.furA, skin: COL.furB, hair: COL.furB, arm: COL.furA, eye: COL.eye };
+
+  // ---------- scene builders ----------
+  function sbox(list, s, x0, x1, y0, y1, u0, u1, col, stroke = true) {
+    const T = p => segPt(s, p[0], p[1], p[2]);
+    solid(list, boxVerts((x0 + x1) / 2, (y0 + y1) / 2, (u0 + u1) / 2, (x1 - x0) / 2, (y1 - y0) / 2, (u1 - u0) / 2, T), BOXF, col, stroke);
+  }
+  function pyramid(list, s, lx, u, y0, bh, h, rot, col) {
+    const c = Math.cos(rot), sn = Math.sin(rot);
+    const pts = [[-bh, -bh], [bh, -bh], [bh, bh], [-bh, bh]].map(q => segPt(s, lx + q[0] * c - q[1] * sn, y0, u + q[0] * sn + q[1] * c));
+    pts.push(segPt(s, lx, y0 + h, u));
+    solid(list, pts, [[0, 1, 2, 3], [0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]], col, false);
+  }
+  function bipyr(list, s, lx, u, yMid, rad, up, down, rot, col) {
+    const c = Math.cos(rot), sn = Math.sin(rot);
+    const pts = [[-rad, -rad * 0.8], [rad, -rad * 0.9], [rad * 0.9, rad], [-rad * 0.85, rad * 0.8]].map(q => segPt(s, lx + q[0] * c - q[1] * sn, yMid, u + q[0] * sn + q[1] * c));
+    pts.push(segPt(s, lx, yMid + up, u)); pts.push(segPt(s, lx, yMid - down, u));
+    solid(list, pts, [[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4], [0, 1, 5], [1, 2, 5], [2, 3, 5], [3, 0, 5]], col, false);
+  }
+  const near = (p, extra) => {
+    const vx = p[0] - cam.x, vz = p[2] - cam.z;
+    const z = vx * cam.fx + vz * cam.fz;
+    const x = vx * cam.rx + vz * cam.rz;
+    return z > -(extra || 6) && z < FAR + (extra || 0) && Math.abs(x) < z * 1.5 + 30;
+  };
+
+  function drawSegment(s, time) {
+    // ground tiles and pits
+    for (const t of s.tiles) {
+      const mu = (t[0] + t[1]) / 2;
+      if (!near(segPt(s, 0, 0, mu), 12)) continue;
+      for (let l = -1; l <= 1; l++) {
+        const x0 = l * LW - LW / 2, x1 = l * LW + LW / 2;
+        const hv = hash(s.id * 131 + t[0] * 3.1 + l * 17);
+        let col = mixc(COL.stone, [118, 100, 82], hv * 0.35);
+        if (hv > 0.82) col = mixc(col, COL.moss, 0.55);
+        addPoly(ground, [segPt(s, x0, 0, t[0]), segPt(s, x1, 0, t[0]), segPt(s, x1, 0, t[1]), segPt(s, x0, 0, t[1])], col, [0, 1, 0], true);
+      }
+    }
+    for (const g of s.gaps) {
+      if (!near(segPt(s, 0, 0, (g[0] + g[1]) / 2), 14)) continue;
+      const q = (u, y) => [segPt(s, -RW / 2, y, u), segPt(s, RW / 2, y, u)];
+      const a = q(g[0], -3.4), b = q(g[1], -3.4);
+      addPoly(ground, [a[0], a[1], b[1], b[0]], COL.pit, [0, 1, 0], false);
+      const t1 = q(g[1], 0), b1 = q(g[1], -3.4);
+      addPoly(ground, [t1[0], t1[1], b1[1], b1[0]], COL.pitWall, [-s.d[0], 0, -s.d[2]], false);
+    }
+    // walls & pillars
+    const w0 = s.first ? -16 : 0;
+    for (let k = w0; k < s.Ls + RW / 2; k += 6) {
+      if (!near(segPt(s, 0, 0, k + 3), 10)) continue;
+      const k1 = Math.min(k + 6, s.Ls + RW / 2);
+      for (const side of [-1, 1]) {
+        if (side === s.turn && k + 6 > s.Ls - RW / 2) continue;
+        const idx = Math.round(k / 6);
+        const wh = 0.85 + hash(s.id * 29 + idx * 5 + side) * 0.3;
+        const xa = side * RW / 2, xb = side * (RW / 2 + 0.8);
+        sbox(objs, s, Math.min(xa, xb), Math.max(xa, xb), 0, wh, k, k1, COL.wall);
+        sbox(objs, s, Math.min(xa, xb) - 0.06, Math.max(xa, xb) + 0.06, wh, wh + 0.14, k, k1, COL.wallTop);
+        if (idx % 2 === 0) {
+          const px0 = side * (RW / 2 - 0.15), px1 = side * (RW / 2 + 1.05);
+          sbox(objs, s, Math.min(px0, px1), Math.max(px0, px1), 0, 2.3, k + 0.2, k + 1.4, COL.wall);
+          sbox(objs, s, Math.min(px0, px1) - 0.12, Math.max(px0, px1) + 0.12, 2.3, 2.6, k + 0.1, k + 1.5, COL.wallTop);
+          if (idx % 4 === 0) {
+            pyramid(objs, s, side * (RW / 2 + 0.45), k + 0.8, 2.6, 0.2, 0.6 + 0.12 * Math.sin(time * 9 + k), time, COL.fireA);
+            addSprite(objs, 'glow', segPt(s, side * (RW / 2 + 0.45), 3.0, k + 0.8), 3.2, { a: 0.55 });
+          }
+        }
+      }
+    }
+    // end wall with a painted arrow
+    if (near(segPt(s, 0, 0, s.Ls), 10)) {
+      const ue = s.Ls + RW / 2;
+      sbox(objs, s, -RW / 2 - 0.8, RW / 2 + 0.8, 0, 4.4, ue, ue + 1.6, COL.wall);
+      const m = s.turn;
+      const A = [[-2.4, 1.5], [0.2, 1.5], [0.2, 0.7], [2.4, 2.1], [0.2, 3.5], [0.2, 2.7], [-2.4, 2.7]];
+      addPoly(objs, A.map(q => segPt(s, q[0] * m, q[1], ue - 0.04)), COL.glyph, [-s.d[0], 0, -s.d[2]], false, true);
+    }
+    // arches (decor)
+    for (const a of s.arches) {
+      if (!near(segPt(s, 0, 0, a.u), 8)) continue;
+      for (const side of [-1, 1]) {
+        const x0 = side * (RW / 2 + 0.2), x1 = side * (RW / 2 + 1.4);
+        sbox(objs, s, Math.min(x0, x1), Math.max(x0, x1), 0, 5.6, a.u, a.u + 1.2, COL.wall);
+      }
+      sbox(objs, s, -RW / 2 - 1.6, RW / 2 + 1.6, 5.6, 6.7, a.u - 0.1, a.u + 1.3, COL.wallTop);
+      sbox(objs, s, -RW / 2 - 1.0, RW / 2 + 1.0, 6.7, 7.1, a.u, a.u + 1.2, COL.wall);
+    }
+    // trees
+    for (const t of s.trees) {
+      const lx = t.side * t.off;
+      if (!near(segPt(s, lx, 0, t.u), 10)) continue;
+      const tw = 0.4 * t.w;
+      sbox(objs, s, lx - tw, lx + tw, 0, t.h * 0.7, t.u - tw, t.u + tw, COL.trunk);
+      if (t.kind === 0) {
+        pyramid(objs, s, lx, t.u, t.h * 0.35, 2.3 * t.w, t.h * 0.55, t.rot, COL.leafA);
+        pyramid(objs, s, lx, t.u, t.h * 0.6, 1.8 * t.w, t.h * 0.5, t.rot + 0.7, COL.leafB);
+      } else {
+        bipyr(objs, s, lx, t.u, t.h * 0.78, 2.7 * t.w, 1.6, 1.2, t.rot, COL.leafC);
+        bipyr(objs, s, lx + 0.9, t.u + 0.7, t.h * 0.95, 1.9 * t.w, 1.3, 0.9, t.rot + 1, COL.leafD);
+      }
+    }
+    // obstacles
+    for (const o of s.obs) {
+      if (o.hit && o.type !== 'rock' && o.type !== 'fire') { /* still draw */ }
+      if (o.type === 'gap') continue;
+      if (!near(segPt(s, 0, 0, o.u0), 8)) continue;
+      const cx = (o.x0 + o.x1) / 2, cu = (o.u0 + o.u1) / 2;
+      if (o.type === 'rock') {
+        const sd = o.u0 * 7.3;
+        bipyr(objs, s, cx, cu, 0.38, 0.9, 0.7, 0.4, sd, COL.rock);
+        bipyr(objs, s, cx - 0.4, cu + 0.2, 0.28, 0.55, 0.5, 0.3, sd + 1, COL.rockB);
+        bipyr(objs, s, cx + 0.4, cu - 0.2, 0.22, 0.45, 0.4, 0.22, sd + 2, COL.rock);
+      } else if (o.type === 'fire') {
+        sbox(objs, s, cx - 0.65, cx + 0.65, 0, 0.5, cu - 0.6, cu + 0.6, COL.wall);
+        const f = Math.sin(time * 11 + o.u0);
+        pyramid(objs, s, cx, cu, 0.5, 0.5, 1.2 + 0.3 * f, time * 2, COL.fireA);
+        pyramid(objs, s, cx + 0.1, cu, 0.5, 0.3, 1.5 + 0.35 * Math.sin(time * 13 + 1), time * 3, COL.fireB);
+        addSprite(objs, 'glow', segPt(s, cx, 1.0, cu), 3.6, { a: 0.8 });
+      } else if (o.type === 'beam') {
+        for (const side of [-1, 1]) sbox(objs, s, side * (RW / 2) - (side > 0 ? 0 : 1.0), side * (RW / 2) + (side > 0 ? 1.0 : 0), 0, 2.6, o.u0 - 0.05, o.u1 + 0.05, COL.wall);
+        sbox(objs, s, -RW / 2, RW / 2, 1.25, 2.15, o.u0, o.u1, COL.log);
+        sbox(objs, s, -RW / 2, RW / 2, 2.15, 2.3, o.u0 - 0.05, o.u1 + 0.05, COL.logB);
+        for (let i = -3; i <= 3; i++) sbox(objs, s, i * 1.2 - 0.12, i * 1.2 + 0.12, 1.25, 2.15, o.u0 - 0.04, o.u1 + 0.04, COL.logB, false);
+      }
+    }
+    // coins
+    for (const c of s.coins) {
+      if (c.got) continue;
+      const p = segPt(s, c.lx, c.y, c.u);
+      if (!near(p, 4)) continue;
+      addSprite(objs, 'coin', p, 0.38, { spin: time * 4 + c.u });
+    }
+  }
+
+  // ---------- sky ----------
+  function ridge(a, seed, amp) {
+    return (Math.sin(a * 5 + seed) * 0.5 + Math.sin(a * 11.3 + seed * 2) * 0.3 + Math.sin(a * 23.7 + seed * 3) * 0.2) * amp;
+  }
+  function drawSky(horizon) {
+    const g = ctx.createLinearGradient(0, 0, 0, horizon);
+    g.addColorStop(0, '#2b3f6e'); g.addColorStop(0.45, '#c4693f'); g.addColorStop(0.8, '#f2a95e'); g.addColorStop(1, '#f6c682');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, horizon + 1);
+    const yaw = Math.atan2(cam.fx, cam.fz);
+    // sun
+    let ang = 0.55 - yaw; while (ang > Math.PI) ang -= 2 * Math.PI; while (ang < -Math.PI) ang += 2 * Math.PI;
+    if (Math.abs(ang) < 1.2) {
+      const sx = CX + F * Math.tan(ang), sy = horizon - F * 0.1;
+      const gl = ctx.createRadialGradient(sx, sy, 0, sx, sy, F * 0.55);
+      gl.addColorStop(0, 'rgba(255,230,160,0.95)'); gl.addColorStop(0.15, 'rgba(255,200,110,0.55)'); gl.addColorStop(1, 'rgba(255,170,90,0)');
+      ctx.fillStyle = gl; ctx.fillRect(sx - F * 0.6, sy - F * 0.6, F * 1.2, F * 1.2);
+      ctx.fillStyle = '#fff2c4'; ctx.beginPath(); ctx.arc(sx, sy, F * 0.045, 0, 7); ctx.fill();
+    }
+    // far ridges
+    const layers = [{ seed: 1.3, amp: F * 0.14, base: F * 0.03, col: '#b87a58' }, { seed: 4.1, amp: F * 0.1, base: F * 0.015, col: '#7b5a48' }, { seed: 7.7, amp: F * 0.07, base: 0, col: '#4c4a3a' }];
+    for (const L of layers) {
+      ctx.fillStyle = L.col; ctx.beginPath(); ctx.moveTo(0, horizon + 2);
+      for (let x = 0; x <= W; x += 8) {
+        const a = yaw + Math.atan((x - CX) / F);
+        ctx.lineTo(x, horizon - L.base - Math.max(0, L.amp * 0.5 + ridge(a, L.seed, L.amp)));
+      }
+      ctx.lineTo(W, horizon + 2); ctx.closePath(); ctx.fill();
+    }
+    // jungle floor
+    const gf = ctx.createLinearGradient(0, horizon, 0, H);
+    gf.addColorStop(0, 'rgb(' + FOG[0] + ',' + FOG[1] + ',' + FOG[2] + ')'); gf.addColorStop(0.22, '#5d6b3b'); gf.addColorStop(1, '#1f2c1a');
+    ctx.fillStyle = gf; ctx.fillRect(0, horizon, W, H - horizon);
+  }
+
+  // ---------- render ----------
+  function drawList(list, strokeCol) {
+    list.sort((a, b) => b.z - a.z);
+    for (const it of list) {
+      if (it.sprite) { drawSprite(it); continue; }
+      const p = it.p;
+      ctx.beginPath(); ctx.moveTo(p[0], p[1]);
+      for (let i = 2; i < p.length; i += 2) ctx.lineTo(p[i], p[i + 1]);
+      ctx.closePath(); ctx.fillStyle = it.c; ctx.fill();
+      if (it.s) { ctx.strokeStyle = strokeCol; ctx.lineWidth = 0.8; ctx.stroke(); }
+    }
+  }
+  function drawSprite(it) {
+    const fogA = 1 - clamp((it.z - FOG0) / (FOG1 - FOG0), 0, 1);
+    if (it.sprite === 'glow') {
+      ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = (it.e.a || 0.6) * fogA;
+      const g = ctx.createRadialGradient(it.x, it.y, 0, it.x, it.y, it.r);
+      g.addColorStop(0, 'rgba(255,190,90,0.9)'); g.addColorStop(0.4, 'rgba(255,120,30,0.35)'); g.addColorStop(1, 'rgba(255,90,20,0)');
+      ctx.fillStyle = g; ctx.fillRect(it.x - it.r, it.y - it.r, it.r * 2, it.r * 2); ctx.restore();
+    } else if (it.sprite === 'coin') {
+      const w = Math.max(0.12, Math.abs(Math.cos(it.e.spin))) * it.r, h = it.r;
+      ctx.save(); ctx.globalAlpha = Math.max(0.2, fogA + 0.15);
+      ctx.fillStyle = '#c28a14'; ctx.beginPath(); ctx.ellipse(it.x, it.y, w + 1.2, h + 1.2, 0, 0, 7); ctx.fill();
+      const g = ctx.createRadialGradient(it.x - w * 0.3, it.y - h * 0.3, 0, it.x, it.y, h);
+      g.addColorStop(0, '#fff0a0'); g.addColorStop(0.6, '#ffc928'); g.addColorStop(1, '#d9961a');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(it.x, it.y, w, h, 0, 0, 7); ctx.fill();
+      ctx.restore();
+    } else if (it.sprite === 'label') {
+      const t = Math.max(0, 1 - game.t / 7);
+      if (t <= 0 && state === 'play') return;
+      ctx.save(); ctx.globalAlpha = state === 'play' ? Math.min(1, t * 2) : 1;
+      ctx.font = '700 ' + Math.round(clamp(W * 0.032, 11, 16)) + 'px "Trebuchet MS", sans-serif';
+      const tw = ctx.measureText(it.e).width + 14;
+      ctx.fillStyle = 'rgba(26,20,16,0.7)'; ctx.beginPath(); ctx.roundRect(it.x - tw / 2, it.y - 12, tw, 22, 11); ctx.fill();
+      ctx.fillStyle = '#f2a33a'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(it.e, it.x, it.y);
+      ctx.restore();
+    }
+  }
+
+  function render(time) {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    const base = cam.base;
+    const shk = game.shake > 0 ? [(Math.random() - 0.5) * game.shake * 0.12, (Math.random() - 0.5) * game.shake * 0.12] : [0, 0];
+    const pos = [base[0] + cam.off[0] + shk[0], base[1] + cam.off[1] + shk[1], base[2] + cam.off[2]];
+    const tgt = [base[0] + cam.look[0], base[1] + cam.look[1], base[2] + cam.look[2]];
+    setCamera(pos, tgt);
+
+    // horizon
+    const hf = norm([cam.fx, 0, cam.fz]);
+    const hv = toView([cam.x + hf[0] * 4000, cam.y, cam.z + hf[2] * 4000]);
+    const horizon = clamp(CY - F * hv[1] / hv[2], 0, H);
+    drawSky(horizon);
+
+    ground = []; objs = [];
+    for (let i = Math.max(0, cur - 1); i < Math.min(segs.length, cur + 3); i++) drawSegment(segs[i], time);
+
+    // player & chasers
+    const s = segs[cur];
+    const origin = segPt(s, P.lx, P.y, P.u);
+    const alive = !(state === 'over' && game.reason === 'Deewar se takra gaye!');
+    drawRunner(objs, origin, s.th, { phase: P.phase, ground: P.ground && !P.falling, slide: P.slide, pal: PAL_HERO, label: 'Ayansh' });
+    const chaseVisible = game.chase < 12;
+    if (chaseVisible && !game.demo) {
+      const cu = Math.max(0.5, P.u - game.chase);
+      drawRunner(objs, segPt(s, P.lx - 0.9, 0, cu), s.th, { phase: P.phase * 1.25 + 1, ground: true, pal: PAL_MONKEY, scale: 0.92, lean: 0.35 });
+      drawRunner(objs, segPt(s, P.lx + 0.8, 0, cu - 1.1), s.th, { phase: P.phase * 1.25 + 3, ground: true, pal: PAL_MONKEY, scale: 0.88, lean: 0.35 });
+    }
+    // shadow under player
+    if (!P.falling) {
+      const sp = [segPt(s, P.lx - 0.4, 0.02, P.u - 0.4), segPt(s, P.lx + 0.4, 0.02, P.u - 0.4), segPt(s, P.lx + 0.4, 0.02, P.u + 0.4), segPt(s, P.lx - 0.4, 0.02, P.u + 0.4)];
+      addPoly(ground, sp, [40, 30, 24], [0, 1, 0], false);
+    }
+
+    drawList(ground, 'rgba(40,28,20,0.35)');
+    drawList(objs, 'rgba(20,14,10,0.32)');
+
+    // warm light haze + vignette
+    const vg = ctx.createRadialGradient(CX, H * 0.5, Math.min(W, H) * 0.35, CX, H * 0.5, Math.max(W, H) * 0.8);
+    vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(20,10,6,0.45)');
+    ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H);
+    if (game.flash > 0) { ctx.fillStyle = 'rgba(200,30,20,' + (0.35 * game.flash) + ')'; ctx.fillRect(0, 0, W, H); }
+
+    if (state === 'play') drawHUD(time);
+  }
+
+  function drawHUD(time) {
+    const fs = clamp(W * 0.05, 22, 40);
+    ctx.textBaseline = 'top';
+    const txt = (t, x, y, size, col, align) => {
+      ctx.font = '700 ' + size + 'px Georgia, serif'; ctx.textAlign = align;
+      ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(26,20,16,0.85)'; ctx.strokeText(t, x, y);
+      ctx.fillStyle = col; ctx.fillText(t, x, y);
+    };
+    txt(Math.floor(game.dist) + ' m', 14, 12, fs, '#f6e6c8', 'left');
+    // coin counter
+    const cs = fs * 0.5;
+    txt(String(game.coins), W - 14 - cs * 2.4, 12, fs, '#ffd166', 'right');
+    const cg = ctx.createRadialGradient(W - 14 - cs, 12 + fs * 0.55, 0, W - 14 - cs, 12 + fs * 0.55, cs);
+    cg.addColorStop(0, '#fff0a0'); cg.addColorStop(1, '#d9961a');
+    ctx.fillStyle = cg; ctx.beginPath(); ctx.arc(W - 14 - cs, 12 + fs * 0.55, cs, 0, 7); ctx.fill();
+    // stumble indicator
+    if (game.stumble > 0) txt('Bandar peeche hain!', W / 2, H * 0.14, clamp(W * 0.04, 16, 26), '#ff8a6b', 'center');
+    // turn hint
+    const s = segs[cur], toEnd = s.Ls - P.u;
+    if (toEnd < 60 && toEnd > -4) {
+      const pulse = 0.65 + 0.35 * Math.sin(time * 12);
+      ctx.save(); ctx.globalAlpha = pulse;
+      const label = s.turn < 0 ? '< LEFT' : 'RIGHT >';
+      txt(label, W / 2, H * 0.24, clamp(W * 0.07, 26, 54), '#ffd166', 'center');
+      ctx.restore();
+    }
+  }
+
+  // ---------- flow ----------
+  const startScreen = document.getElementById('startScreen');
+  const overScreen = document.getElementById('overScreen');
+  const overTitle = document.getElementById('overTitle');
+  const overScore = document.getElementById('overScore');
+
+  function startGame() {
+    try { window.focus(); } catch (e) {}
+    newGame(false);
+    state = 'play';
+    startScreen.hidden = true; overScreen.hidden = true;
+    beep(330, .15, 'square', .05, 700);
+  }
+  function endGame(reason) {
+    if (state !== 'play') return;
+    state = 'over'; game.reason = reason; game.overAt = performance.now();
+    game.shake = 10; game.flash = 1;
+    const d = Math.floor(game.dist), total = d + game.coins * 5;
+    const isBest = total > best;
+    if (isBest) { best = total; try { localStorage.setItem('ayansh_best', String(best)); } catch (e) {} }
+    overTitle.textContent = reason;
+    overScore.innerHTML = d + ' m &nbsp;|&nbsp; ' + game.coins + ' coins<br>Score ' + total + ' &nbsp;|&nbsp; Best ' + best + (isBest && total > 0 ? ' (naya record!)' : '');
+    beep(240, .5, 'sawtooth', .07, 60);
+    setTimeout(() => { if (state === 'over') overScreen.hidden = false; }, 650);
+  }
+  document.getElementById('startBtn').addEventListener('click', startGame);
+  document.getElementById('againBtn').addEventListener('click', startGame);
+
+  // ---------- input ----------
+  const KEYS = {
+    ArrowLeft: () => steer(-1), KeyA: () => steer(-1), ArrowRight: () => steer(1), KeyD: () => steer(1),
+    ArrowUp: jump, KeyW: jump, Space: jump, ArrowDown: slide, KeyS: slide
+  };
+  window.addEventListener('keydown', e => {
+    const f = KEYS[e.code]; if (!f) return;
+    if (document.activeElement && document.activeElement.tagName === 'BUTTON' && e.code === 'Space') return;
+    e.preventDefault(); if (!e.repeat) f();
+  });
+  let tp = null;
+  canvas.addEventListener('pointerdown', e => { tp = { x: e.clientX, y: e.clientY, done: false }; try { canvas.setPointerCapture(e.pointerId); } catch (x) {} e.preventDefault(); });
+  canvas.addEventListener('pointermove', e => {
+    if (!tp || tp.done) return;
+    const dx = e.clientX - tp.x, dy = e.clientY - tp.y;
+    if (Math.hypot(dx, dy) > 26) {
+      tp.done = true;
+      if (Math.abs(dx) > Math.abs(dy)) steer(dx > 0 ? 1 : -1); else if (dy < 0) jump(); else slide();
+    }
+  });
+  const endTouch = () => { if (tp && !tp.done) jump(); tp = null; };
+  canvas.addEventListener('pointerup', endTouch);
+  canvas.addEventListener('pointercancel', () => { tp = null; });
+
+  // ---------- main loop ----------
+  newGame(true);
+  window.__g = { get state() { return state; }, game, P, segs: () => segs, cur: () => cur, startGame, steer, jump, slide };
+  function loop(ts) {
+    const dt = Math.min((ts - last) / 1000, 0.05) || 0.016;
+    last = ts;
+    if (state === 'play' || state === 'start') update(dt);
+    else {
+      game.t += dt; game.shake = Math.max(0, game.shake - dt * 14); game.flash = Math.max(0, game.flash - dt * 1.6);
+    }
+    render(ts / 1000);
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(t => { last = t; loop(t); });
+})();
+</script>
+</body>
+</html>
